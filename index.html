@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الجمعية</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: Tahoma, Arial, sans-serif; }
+  body { background: #0f1419; color: #e8e8e8; min-height: 100vh; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 26px; text-align: center; padding: 20px 0 6px; color: #4ade80; }
+  .sub { text-align: center; color: #9aa4ad; font-size: 13px; margin-bottom: 18px; }
+  .card { background: #1a2129; border: 1px solid #2a333d; border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .card h3 { font-size: 17px; margin-bottom: 10px; color: #f0f0f0; }
+  input, select { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid #37414c; background: #10161c; color: #eee; font-size: 15px; margin-bottom: 10px; }
+  button { cursor: pointer; border: none; border-radius: 10px; padding: 11px 18px; font-size: 15px; font-weight: bold; }
+  .btn-main { background: #22c55e; color: #06130a; width: 100%; }
+  .btn-ghost { background: #2a333d; color: #ddd; }
+  .btn-sm { padding: 7px 12px; font-size: 13px; }
+  .btn-ok { background: #22c55e; color: #06130a; }
+  .btn-no { background: #ef4444; color: #fff; }
+  .btn-blue { background: #3b82f6; color: #fff; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 1; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; }
+  .b-pending { background: #78350f; color: #fcd34d; }
+  .b-approved, .b-confirmed, .b-paid_out { background: #14532d; color: #86efac; }
+  .b-rejected { background: #7f1d1d; color: #fca5a5; }
+  .b-open { background: #1e3a8a; color: #93c5fd; }
+  .b-full, .b-running { background: #4a1d96; color: #c4b5fd; }
+  .b-completed, .b-collecting { background: #374151; color: #d1d5db; }
+  .msg { padding: 11px; border-radius: 10px; margin-bottom: 12px; font-size: 14px; display: none; }
+  .msg.err { display: block; background: #7f1d1d; color: #fecaca; }
+  .msg.ok { display: block; background: #14532d; color: #bbf7d0; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button { background: #2a333d; color: #bbb; font-size: 13px; padding: 8px 12px; }
+  .tabs button.on { background: #22c55e; color: #06130a; }
+  .muted { color: #9aa4ad; font-size: 13px; }
+  .item { border-top: 1px solid #2a333d; padding: 10px 0; }
+  .item:first-of-type { border-top: none; }
+  .link { color: #60a5fa; font-size: 13px; cursor: pointer; text-decoration: underline; background: none; padding: 0; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .turn { font-size: 22px; font-weight: bold; color: #4ade80; }
+  table { width: 100%; font-size: 14px; border-collapse: collapse; }
+  td, th { padding: 7px 4px; border-bottom: 1px solid #2a333d; text-align: right; }
+  .center { text-align: center; }
+  a { color: #60a5fa; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+const SUPABASE_URL = "https://hpidbgamjpracpupnmsr.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_q0dfpWvJ-VTDrBOOmp56VA_4ZdKswlD";
+const PAY_TO = "01125927220";
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let S = { session: null, me: null, role: "member", view: "member", tab: "requests", data: {} };
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const STATUS_AR = { pending: "مستني", approved: "مقبول", rejected: "مرفوض", confirmed: "مؤكد", open: "مفتوحة", full: "اكتملت", running: "شغالة", completed: "خلصت", collecting: "بتتجمع", paid_out: "اتسلمت" };
+const badge = (st) => '<span class="badge b-' + esc(st) + '">' + (STATUS_AR[st] || esc(st)) + "</span>";
+function msg(t, isErr) { const m = $("#msg"); if (!m) return; m.textContent = t; m.className = "msg " + (isErr ? "err" : "ok"); window.scrollTo(0, 0); }
+function fmtDate(d) { return d ? new Date(d).toLocaleDateString("ar-EG") : ""; }
+
+async function boot() {
+  if (SUPABASE_ANON_KEY.indexOf("PASTE") === 0) { $("#app").innerHTML = '<div class="card center">التطبيق لسه مش متظبط: المفتاح مش موجود في الملف.</div>'; return; }
+  const { data } = await sb.auth.getSession();
+  S.session = data.session;
+  sb.auth.onAuthStateChange((_e, s) => { S.session = s; route(); });
+  route();
+}
+
+async function route() {
+  if (!S.session) { renderAuth("login"); return; }
+  S.me = S.session.user;
+  const { data: p } = await sb.from("profiles").select("role,full_name").eq("id", S.me.id).single();
+  S.role = (p && p.role) || "member";
+  S.name = (p && p.full_name) || "";
+  renderHome();
+}
+
+function renderAuth(mode) {
+  $("#app").innerHTML =
+    '<h1>الجمعية</h1><div class="sub">متابعة الجمعية بيننا، من غير وسيط ومن غير فلوس على الموقع</div>' +
+    '<div class="msg" id="msg"></div>' +
+    '<div class="card"><h3>' + (mode === "login" ? "تسجيل الدخول" : "حساب جديد") + "</h3>" +
+    (mode === "signup" ? '<input id="f-name" placeholder="اسمك الكامل">' : "") +
+    '<input id="f-email" type="email" placeholder="الإيميل" dir="ltr">' +
+    '<input id="f-pass" type="password" placeholder="الباسورد (٦ حروف على الأقل)" dir="ltr">' +
+    '<button class="btn-main" onclick="doAuth(\'' + mode + '\')">' + (mode === "login" ? "ادخل" : "سجل") + "</button>" +
+    '<div class="center" style="margin-top:12px"><button class="link" onclick="renderAuth(\'' + (mode === "login" ? "signup" : "login") + '\')">' +
+    (mode === "login" ? "معندكش حساب؟ سجل من هنا" : "عندك حساب؟ ادخل من هنا") + "</button></div></div>";
+}
+
+async function doAuth(mode) {
+  const email = $("#f-email").value.trim(), pass = $("#f-pass").value;
+  if (!email || !pass) return msg("اكتب الإيميل والباسورد", true);
+  if (mode === "signup") {
+    const name = $("#f-name").value.trim();
+    if (!name) return msg("اكتب اسمك", true);
+    const { data, error } = await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name } } });
+    if (error) return msg(error.message, true);
+    if (data.session) { msg("تمام، اتسجلت"); } else { msg("اتسجلت. لو مطلوب تأكيد إيميل، بص على بريدك وارجع ادخل."); }
+  } else {
+    const { error } = await sb.auth.signInWithPassword({ email, password: pass });
+    if (error) return msg("الإيميل أو الباسورد غلط", true);
+  }
+}
+
+async function signOut() { await sb.auth.signOut(); S.view = "member"; }
+
+function renderHome() {
+  $("#app").innerHTML =
+    '<div class="top"><div><b>' + esc(S.name) + "</b> " + (S.role === "admin" ? '<span class="badge b-approved">أدمن</span>' : "") + '</div><button class="btn-ghost btn-sm" onclick="signOut()">خروج</button></div>' +
+    '<div class="msg" id="msg"></div>' +
+    (S.role === "admin"
+      ? '<div class="tabs"><button onclick="S.view=\'member\';renderHome()" class="' + (S.view === "member" ? "on" : "") + '">الصناديق</button><button onclick="S.view=\'admin\';loadAdmin()" class="' + (S.view === "admin" ? "on" : "") + '">لوحة الأدمن</button></div>'
+      : "") +
+    '<div id="main"></div>';
+  if (S.view === "member") loadMember();
+}
+
+async function loadMember() {
+  const [c, m] = await Promise.all([
+    sb.from("circles").select("*").order("amount"),
+    sb.from("memberships").select("*, circles(name,amount,round_days)").eq("user_id", S.me.id)
+  ]);
+  S.data.circles = c.data || [];
+  S.data.mine = m.data || [];
+  renderMember();
+}
+
+function myMem(circleId) { return (S.data.mine || []).find((x) => x.circle_id === circleId); }
+
+function renderMember() {
+  let h = "";
+  const active = (S.data.mine || []).filter((x) => x.status !== "rejected");
+  if (active.length) {
+    h += '<div class="card"><h3>جمعياتي</h3>';
+    for (const x of active) {
+      h += '<div class="item"><b>' + esc(x.circles.name) + "</b> (" + x.circles.amount + " جنيه كل " + x.circles.round_days + " يوم) " + badge(x.status) +
+        (x.status === "approved" && x.turn_order ? ' - دورك رقم <span class="turn">' + x.turn_order + "</span>" : "") +
+        (x.status === "approved" ? '<div style="margin-top:8px"><button class="btn-blue btn-sm" onclick="loadRounds(\'' + x.circle_id + "','" + esc(x.circles.name) + "')\">الدورات والدفع</button></div>" : "") +
+        "</div>";
+    }
+    h += "</div>";
+  }
+  h += '<div class="card"><h3>صناديق الجمعية</h3>';
+  if (!S.data.circles.length) h += '<div class="muted">مفيش صناديق لسه.</div>';
+  for (const c of S.data.circles) {
+    const mm = myMem(c.id);
+    h += '<div class="item"><div class="row"><div><b>' + esc(c.name) + "</b><div class=\"muted\">القسط: " + c.amount + " جنيه كل " + c.round_days + " يوم - حد أقصى " + c.max_members + " أعضاء</div></div><div>" + badge(c.status) + "</div></div>" +
+      '<div class="row" style="margin-top:8px">' +
+      '<button class="btn-ghost btn-sm" onclick="loadMembers(\'' + c.id + "',this)\">مين فيها؟</button>" +
+      (!mm ? '<button class="btn-ok btn-sm" onclick="joinCircle(\'' + c.id + "')\">اطلب انضمام</button>" : "<div>" + badge(mm.status) + "</div>") +
+      '</div><div class="muted" id="mem-' + c.id + '"></div></div>';
+  }
+  h += "</div>";
+  $("#main").innerHTML = h;
+}
+
+async function joinCircle(circleId) {
+  const { error } = await sb.from("memberships").insert({ circle_id: circleId, user_id: S.me.id });
+  if (error) return msg(error.message, true);
+  msg("طلبك اتبعت، استنى قبول الأدمن");
+  loadMember();
+}
+
+async function loadMembers(circleId, btn) {
+  const box = $("#mem-" + circleId);
+  box.textContent = "بيجيب...";
+  const { data, error } = await sb.rpc("circle_members", { p_circle: circleId });
+  if (error) { box.textContent = "شوف الأعضاء بعد قبولك في الجمعية"; return; }
+  if (!data || !data.length) { box.textContent = "لسه مفيش أعضاء مقبولين."; return; }
+  box.innerHTML = "الأعضاء بالترتيب: " + data.map((r) => r.turn_order + ". " + esc(r.masked_name)).join(" - ");
+}
+
+async function loadRounds(circleId, name) {
+  const [r, p] = await Promise.all([
+    sb.from("rounds").select("*").eq("circle_id", circleId).order("round_number"),
+    sb.from("payments").select("*").eq("user_id", S.me.id)
+  ]);
+  const rounds = r.data || [], pays = p.data || [];
+  let h = '<div class="card"><h3>دورات ' + esc(name) + "</h3>";
+  h += '<div class="muted" style="margin-bottom:10px">التحويل على الرقم الأساسي: <b dir="ltr">' + PAY_TO + '</b> (فودافون كاش / انستاباي)، وبعدها ارفع سكرينشوت التحويل هنا.</div>';
+  if (!rounds.length) h += '<div class="muted">الدورات لسه ماتحددتش.</div>';
+  for (const rd of rounds) {
+    const pay = pays.find((x) => x.round_id === rd.id);
+    const mine = rd.recipient_id === S.me.id;
+    h += '<div class="item"><b>الدورة ' + rd.round_number + "</b> " + badge(rd.status) +
+      (rd.due_date ? ' - آخر ميعاد: ' + fmtDate(rd.due_date) : "") +
+      (mine ? ' - <span class="badge b-approved">الدورة دي بتاعتك</span>' : "") +
+      '<div style="margin-top:8px" class="row">' +
+      (pay ? "<div>دفعتك: " + badge(pay.status) + "</div>" : "") +
+      ((!pay || pay.status === "pending" || pay.status === "rejected") && rd.status === "collecting" && !mine
+        ? '<div><input type="file" accept="image/*" id="up-' + rd.id + '" onchange="uploadProof(\'' + rd.id + "',this)\"></div>"
+        : "") +
+      "</div></div>";
+  }
+  h += '<button class="btn-ghost btn-sm" onclick="renderMember()" style="margin-top:10px">رجوع</button></div>';
+  $("#main").innerHTML = h;
+}
+
+async function uploadProof(roundId, input) {
+  const f = input.files[0];
+  if (!f) return;
+  msg("بيترفع...");
+  const path = S.me.id + "/" + roundId + "-" + Date.now() + ".jpg";
+  const { error: upErr } = await sb.storage.from("payment-proofs").upload(path, f, { upsert: true });
+  if (upErr) return msg("مشكلة في الرفع: " + upErr.message, true);
+  const { error: dbErr } = await sb.from("payments").upsert(
+    { round_id: roundId, user_id: S.me.id, screenshot_path: path, status: "pending", submitted_at: new Date().toISOString(), confirmed_at: null },
+    { onConflict: "round_id,user_id" }
+  );
+  if (dbErr) return msg("مشكلة في التسجيل: " + dbErr.message, true);
+  msg("السكرينشوت وصلت، استنى تأكيد الأدمن");
+}
+
+async function loadAdmin() {
+  S.view = "admin";
+  renderAdminTabs();
+  const t = S.tab;
+  if (t === "requests") return adminRequests();
+  if (t === "members") return adminMembers();
+  if (t === "rounds") return adminRounds();
+  if (t === "payments") return adminPayments();
+  if (t === "boxes") return adminBoxes();
+}
+
+function renderAdminTabs() {
+  const tabs = [["requests", "طلبات الانضمام"], ["payments", "المدفوعات"], ["members", "الأعضاء"], ["rounds", "الدورات"], ["boxes", "الصناديق"]];
+  $("#main").innerHTML = '<div class="tabs">' + tabs.map(([k, n]) => '<button class="' + (S.tab === k ? "on" : "") + '" onclick="S.tab=\'' + k + "';loadAdmin()\">" + n + "</button>").join("") + '</div><div id="panel"></div>';
+}
+
+async function adminRequests() {
+  const { data } = await sb.from("memberships").select("id,created_at, profiles(full_name,phone), circles(name,amount)").eq("status", "pending").order("created_at");
+  let h = '<div class="card"><h3>طلبات مستنية</h3>';
+  if (!data || !data.length) h += '<div class="muted">مفيش طلبات جديدة.</div>';
+  for (const r of data || []) {
+    h += '<div class="item"><b>' + esc(r.profiles.full_name) + "</b>" + (r.profiles.phone ? ' - <span dir="ltr">' + esc(r.profiles.phone) + "</span>" : "") +
+      '<div class="muted">طلب ' + esc(r.circles.name) + " (" + r.circles.amount + " جنيه) - " + fmtDate(r.created_at) + "</div>" +
+      '<div class="row" style="margin-top:8px"><input type="number" min="1" placeholder="ترتيب الدور" id="to-' + r.id + '">' +
+      '<button class="btn-ok btn-sm" onclick="decide(\'' + r.id + "','approved')\">اقبل</button>" +
+      '<button class="btn-no btn-sm" onclick="decide(\'' + r.id + "','rejected')\">ارفض</button></div></div>";
+  }
+  $("#panel").innerHTML = h + "</div>";
+}
+
+async function decide(id, st) {
+  const upd = { status: st };
+  if (st === "approved") {
+    const to = parseInt($("#to-" + id).value, 10);
+    if (!to) return msg("اكتب ترتيب الدور الأول", true);
+    upd.turn_order = to;
+  }
+  const { error } = await sb.from("memberships").update(upd).eq("id", id);
+  if (error) return msg(error.message, true);
+  msg(st === "approved" ? "اتقبل" : "اترفض");
+  adminRequests();
+}
+
+async function adminMembers() {
+  const { data: circles } = await sb.from("circles").select("id,name").order("amount");
+  let h = '<div class="card"><h3>الأعضاء حسب الصندوق</h3><select id="adm-c" onchange="adminMembersList()"><option value="">اختار صندوق...</option>';
+  for (const c of circles || []) h += '<option value="' + c.id + '">' + esc(c.name) + "</option>";
+  h += '</select><div id="adm-mem"></div></div>';
+  $("#panel").innerHTML = h;
+}
+
+async function adminMembersList() {
+  const id = $("#adm-c").value;
+  if (!id) return;
+  const { data } = await sb.from("memberships").select("id,turn_order,status, profiles(full_name,phone)").eq("circle_id", id).order("turn_order");
+  let h = "<table><tr><th>الدور</th><th>الاسم</th><th>الحالة</th><th></th></tr>";
+  for (const m of data || []) {
+    h += "<tr><td>" + (m.turn_order || "-") + "</td><td>" + esc(m.profiles.full_name) + "</td><td>" + badge(m.status) + "</td><td>" +
+      '<button class="btn-no btn-sm" onclick="removeMem(\'' + m.id + "')\">شيل</button></td></tr>";
+  }
+  $("#adm-mem").innerHTML = h + "</table>";
+}
+
+async function removeMem(id) {
+  if (!confirm("متأكد انك عايز تشيل العضو ده؟")) return;
+  await sb.from("memberships").update({ status: "rejected" }).eq("id", id);
+  adminMembersList();
+}
+
+async function adminRounds() {
+  const { data: circles } = await sb.from("circles").select("*").order("amount");
+  const { data: rounds } = await sb.from("rounds").select("*, circles(name), profiles(full_name)").order("created_at", { ascending: false }).limit(50);
+  let h = '<div class="card"><h3>دورة جديدة</h3><select id="nr-c" onchange="adminRoundMembers()"><option value="">اختار الصندوق...</option>';
+  for (const c of circles || []) h += '<option value="' + c.id + '">' + esc(c.name) + "</option>";
+  h += '</select><input type="number" id="nr-n" min="1" placeholder="رقم الدورة"><select id="nr-r"><option value="">اختار صاحب الدور...</option></select><input type="date" id="nr-d">' +
+    '<button class="btn-main" onclick="createRound()">اعمل الدورة</button></div>';
+  h += '<div class="card"><h3>الدورات الحالية</h3>';
+  if (!rounds || !rounds.length) h += '<div class="muted">مفيش دورات لسه.</div>';
+  for (const r of rounds || []) {
+    h += '<div class="item"><b>' + esc(r.circles.name) + " - دورة " + r.round_number + "</b> " + badge(r.status) +
+      '<div class="muted">صاحب الدور: ' + esc(r.profiles.full_name) + (r.due_date ? " - " + fmtDate(r.due_date) : "") + "</div>" +
+      '<div class="row" style="margin-top:6px">' +
+      (r.status === "collecting" ? '<button class="btn-ok btn-sm" onclick="setRound(\'' + r.id + "','paid_out')\">اتسلمت لصاحبها</button>" : "") +
+      (r.status === "paid_out" ? '<button class="btn-blue btn-sm" onclick="setRound(\'' + r.id + "','completed')\">اقفلها</button>" : "") +
+      "</div></div>";
+  }
+  $("#panel").innerHTML = h + "</div>";
+}
+
+async function adminRoundMembers() {
+  const id = $("#nr-c").value;
+  const sel = $("#nr-r");
+  sel.innerHTML = '<option value="">اختار صاحب الدور...</option>';
+  if (!id) return;
+  const { data } = await sb.from("memberships").select("user_id,turn_order, profiles(full_name)").eq("circle_id", id).eq("status", "approved").order("turn_order");
+  for (const m of data || []) sel.innerHTML += '<option value="' + m.user_id + '">' + (m.turn_order || "?") + ". " + esc(m.profiles.full_name) + "</option>";
+}
+
+async function createRound() {
+  const circle_id = $("#nr-c").value, round_number = parseInt($("#nr-n").value, 10), recipient_id = $("#nr-r").value, due_date = $("#nr-d").value || null;
+  if (!circle_id || !round_number || !recipient_id) return msg("كمل بيانات الدورة", true);
+  const { error } = await sb.from("rounds").insert({ circle_id, round_number, recipient_id, due_date });
+  if (error) return msg(error.message, true);
+  msg("الدورة اتعملت");
+  adminRounds();
+}
+
+async function setRound(id, st) {
+  const { error } = await sb.from("rounds").update({ status: st }).eq("id", id);
+  if (error) return msg(error.message, true);
+  adminRounds();
+}
+
+async function adminPayments() {
+  const { data } = await sb.from("payments").select("id,status,screenshot_path,submitted_at, profiles(full_name), rounds(round_number, circles(name))").order("submitted_at", { ascending: false }).limit(50);
+  let h = '<div class="card"><h3>المدفوعات</h3>';
+  if (!data || !data.length) h += '<div class="muted">مفيش مدفوعات لسه.</div>';
+  for (const p of data || []) {
+    h += '<div class="item"><b>' + esc(p.profiles.full_name) + "</b> " + badge(p.status) +
+      '<div class="muted">' + esc(p.rounds.circles.name) + " - دورة " + p.rounds.round_number + " - " + fmtDate(p.submitted_at) + "</div>" +
+      '<div class="row" style="margin-top:6px">' +
+      (p.screenshot_path ? '<button class="btn-blue btn-sm" onclick="showProof(\'' + p.screenshot_path + "')\">شوف السكرينشوت</button>" : "<div class=\"muted\">من غير صورة</div>") +
+      (p.status === "pending"
+        ? '<button class="btn-ok btn-sm" onclick="decidePay(\'' + p.id + "','confirmed')\">أكد</button><button class=\"btn-no btn-sm\" onclick=\"decidePay('" + p.id + "','rejected')\">ارفض</button>"
+        : "") +
+      "</div></div>";
+  }
+  $("#panel").innerHTML = h + "</div>";
+}
+
+async function showProof(path) {
+  const { data, error } = await sb.storage.from("payment-proofs").createSignedUrl(path, 120);
+  if (error) return msg(error.message, true);
+  window.open(data.signedUrl, "_blank");
+}
+
+async function decidePay(id, st) {
+  const { error } = await sb.from("payments").update({ status: st, confirmed_at: new Date().toISOString() }).eq("id", id);
+  if (error) return msg(error.message, true);
+  msg(st === "confirmed" ? "اتأكدت" : "اترفضت");
+  adminPayments();
+}
+
+async function adminBoxes() {
+  const { data: circles } = await sb.from("circles").select("*").order("amount");
+  let h = '<div class="card"><h3>صندوق جديد</h3>' +
+    '<input id="nb-name" placeholder="الاسم (مثال: جمعية الـ 500)">' +
+    '<div class="row"><input type="number" id="nb-amount" placeholder="القسط بالجنيه"><input type="number" id="nb-days" placeholder="كل كام يوم" value="30"><input type="number" id="nb-max" placeholder="أقصى أعضاء" value="10"></div>' +
+    '<button class="btn-main" onclick="addCircle()">ضيف الصندوق</button></div>';
+  h += '<div class="card"><h3>الصناديق</h3>';
+  for (const c of circles || []) {
+    h += '<div class="item"><div class="row"><div><b>' + esc(c.name) + "</b><div class=\"muted\">" + c.amount + " جنيه كل " + c.round_days + " يوم - " + c.max_members + " أعضاء</div></div>" +
+      '<select style="flex:1" onchange="setCircle(\'' + c.id + "',this.value)\">" +
+      ["open", "full", "running", "completed"].map((s) => '<option value="' + s + '"' + (c.status === s ? " selected" : "") + ">" + STATUS_AR[s] + "</option>").join("") + "</select>" +
+      '<button class="btn-no btn-sm" style="flex:0.5" onclick="delCircle(\'' + c.id + "')\">امسح</button></div></div>";
+  }
+  $("#panel").innerHTML = h + "</div>";
+}
+
+async function addCircle() {
+  const name = $("#nb-name").value.trim(), amount = parseInt($("#nb-amount").value, 10), round_days = parseInt($("#nb-days").value, 10) || 30, max_members = parseInt($("#nb-max").value, 10) || 10;
+  if (!name || !amount) return msg("اكتب الاسم والمبلغ", true);
+  const { error } = await sb.from("circles").insert({ name, amount, round_days, max_members });
+  if (error) return msg(error.message, true);
+  msg("الصندوق اتعمل");
+  adminBoxes();
+}
+
+async function setCircle(id, st) { await sb.from("circles").update({ status: st }).eq("id", id); msg("اتعدلت"); }
+async function delCircle(id) {
+  if (!confirm("متأكد؟ مسح الصندوق هيمسح كل حاجة مرتبطة بيه")) return;
+  const { error } = await sb.from("circles").delete().eq("id", id);
+  if (error) return msg(error.message, true);
+  adminBoxes();
+}
+
+boot();
+</script>
+</body>
+  </html>
